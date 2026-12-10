@@ -1,0 +1,64 @@
+# 构建产物与本地数据（不上传）
+/data/
+/build/
+/install/
+/log/
+/once/
+/backup/
+/tools/bag/
+src/ws_ORB/data/
+
+# 点云/压缩包/pdf（不上传）
+*.pcd
+*.zip
+*.pdf
+
+# IDE / 本地工具
+.claude/
+__pycache__/
+*.pyc
+
+# Secrets / credentials
+.env
+.env.*
+!.env.example
+credentials.json
+*.pem
+
+# Caches
+.lake/
+.cache/
+.mypy_cache/
+.pytest_cache/
+
+# Nested practice repo (unrelated git exercise)
+/test/Version_Control_clone/
+
+# Nested repo metadata (keep source files; do not upload .git packs)
+.git.bak_nested/
+**/.git.bak_nested/
+
+# GitHub hard-limit binaries (>100MB)
+*.db3
+src/project/final/model/model_best.pth
+src/ws_ORB/src/ORB3/Vocabulary/ORBvoc.txt
+
+# SDK：perception 体积过大（~6GB），仅保留 README，需自行克隆
+/sdk/robosense_ac_perception-main/*
+!/sdk/robosense_ac_perception-main/README.md
+!/sdk/robosense_ac_perception-main/README_CN.md
+
+# SDK 子目录内的 colcon/cmake 构建产物（不上传）
+/sdk/*/build/
+/sdk/*/install/
+/sdk/*/log/
+
+# Partial transfer fragments
+*.part
+
+/keyboard_control
+/motion.lock
+/slamware_sdk_linux-*/
+*.tgz
+*.tar.gz
+*.log
