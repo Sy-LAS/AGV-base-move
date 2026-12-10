@@ -2,6 +2,8 @@
 #include "keyboard.h"
 
 #include <fcntl.h>
+#include <fstream>
+#include <string>
 #include <linux/input.h>
 #include <poll.h>
 #include <signal.h>
@@ -44,6 +46,19 @@ bool no_keys(int fd) {
   return true;
 }
 
+double read_ramp_seconds() {
+  std::ifstream file("/home/admin/ws_AgvMove/control.conf");
+  std::string key;
+  double seconds = 0;
+  std::getline(file >> std::ws, key, '=');
+  key.erase(key.find_last_not_of(" \t\r\n") + 1);
+  if (!(file >> seconds) || key != "ramp_time_seconds" ||
+      !std::isfinite(seconds) || seconds < 0.1 || seconds > 10.0 ||
+      (file >> std::ws).peek() != std::char_traits<char>::eof())
+    throw std::runtime_error("control.conf: expected ramp_time_seconds = 0.1 to 10 seconds");
+  return seconds;
+}
+
 class Remote {
  public:
   void reset() {
@@ -54,23 +69,41 @@ class Remote {
         std::fprintf(stderr, "SDK stop unconfirmed: %s\n", drive_->status().error.c_str());
       drive_.reset();
     }
+    hold_.cancel();
     v_ = w_ = 0;
   }
   bool active() const { return drive_ != nullptr; }
   void begin() {
+    ramp_seconds_ = read_ramp_seconds();
     drive_ = std::make_unique<hermes::Controller>();
     last_ = Clock::now();
   }
-  void tick(keyboard::Velocity target) {
+  bool holding() const { return hold_.active(); }
+  Clock::time_point deadline() const { return hold_.deadline(); }
+  void tick(keyboard::Velocity target, bool releasing) {
     auto now = Clock::now();
     double dt = std::chrono::duration<double>(now - last_).count();
     if (dt > 0.25) throw std::runtime_error("Input processing stalled");
-    v_ = keyboard::step(v_, target.v, 0.25, dt);
-    w_ = keyboard::step(w_, target.w, 0.5, dt);
+    if (releasing) {
+      hold_.begin({v_, w_}, ramp_seconds_, now);
+      if (hold_.expired(now) || (v_ == 0 && w_ == 0)) { reset(); return; }
+      v_ = hold_.velocity().v;
+      w_ = hold_.velocity().w;
+    } else {
+      hold_.cancel();
+      const double vmax = std::min(0.5, drive_->linear_limit());
+      const double wmax = std::min(0.5, drive_->angular_limit());
+      target.v = std::max(-vmax, std::min(vmax, target.v));
+      target.w = std::max(-wmax, std::min(wmax, target.w));
+      v_ = keyboard::step(v_, target.v, vmax / ramp_seconds_, dt);
+      w_ = keyboard::step(w_, target.w, wmax / ramp_seconds_, dt);
+    }
     drive_->set_velocity(v_, w_);
     last_ = now;
   }
  private:
+  keyboard::ReleaseHold hold_;
+  double ramp_seconds_ = 0;
   double v_ = 0;
   double w_ = 0;
   Clock::time_point last_;
@@ -158,14 +191,19 @@ int run() {
     }
     const auto target = keys.target();
     try {
-      if (target.v == 0 && target.w == 0) {
-        if (remote.active()) remote.reset();
+      bool neutral = target.v == 0 && target.w == 0;
+      bool releasing = neutral && !keys.direction_held() && keys.mode() == Mode::ready;
+      if (remote.active() && neutral && !releasing) {
+        remote.reset();
       } else if (!remote.active()) {
-        remote.begin();  // Construction only sends zero. Drain pending key events before motion.
-        next = Clock::now();
-      } else if (Clock::now() >= next) {
-        remote.tick(target);
+        if (!neutral) {
+          remote.begin();  // Drain events received during the SDK handshake before moving.
+          next = Clock::now();
+        }
+      } else if (Clock::now() >= next || releasing != remote.holding()) {
+        remote.tick(target, releasing);
         next = Clock::now() + std::chrono::milliseconds(50);
+        if (remote.holding()) next = std::min(next, remote.deadline());
       }
     } catch (const std::exception& e) {
       std::fprintf(stderr, "Control disarmed: %s\n", e.what());
@@ -179,6 +217,8 @@ int main(int argc, char** argv) {
   if (argc == 1) return run();
   if (argc != 2 || std::strcmp(argv[1], "--check") != 0) return 2;
   try {
+    const double ramp = read_ramp_seconds();
+    std::printf("ramp_seconds=%.3f release_seconds=%.3f\n", ramp, ramp / 5.0);
     Fd input(open(kPath, O_RDONLY | O_NONBLOCK | O_CLOEXEC));
     if (input.get() < 0) throw std::runtime_error("Cannot open keyboard");
     auto api = rpos::robot_platforms::SlamwareCorePlatform::connect("127.0.0.1", 1445, 1200);

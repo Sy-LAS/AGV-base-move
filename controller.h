@@ -30,6 +30,8 @@ class Controller {
   Controller(const Controller&) = delete;
   Controller& operator=(const Controller&) = delete;
   // m/s and rad/s. Positive angular speed means counterclockwise.
+  double linear_limit() const { return linear_limit_; }
+  double angular_limit() const { return angular_limit_; }
   void set_velocity(double linear, double angular);
   // Publish zero immediately to the worker. Read status() for send/error state.
   void stop();
